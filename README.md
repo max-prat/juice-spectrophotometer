@@ -1,0 +1,141 @@
+# Juice spectrophotometer
+
+A low-cost spectrophotometer that identifies a fruit juice (apple, blackcurrant, orange or
+pineapple) from one absorbance scan and estimates how concentrated it is. It uses an Arduino
+Nano 33 BLE Sense Rev2 with an AS7343 12-channel spectral sensor (405–855 nm), plus an optional
+second AS7343 that measures 90° scatter.
+
+## What is in this repository
+
+| Path | What it is |
+|---|---|
+| `firmware/spectro_session/spectro_session.ino` | Arduino sketch: controls the LEDs and both sensors, and answers commands over USB serial |
+| `spectro_session.py` | The program you run on your computer: takes the blank and sample scans, then shows the spectrum, juice ID and concentration |
+| `juice_classifier.py` | Juice identification and concentration rules (used by `spectro_session.py`) |
+| `juice_model.json` | The trained juice model (made by the notebook) |
+| `session_log.py`, `led_hysteresis.py`, `led_thermal.py` | Helpers for logging and for the LED test menus |
+| `juice_classification.ipynb` | Builds and validates the model from the calibration data; re-run it to retrain |
+| `calibration_data/` | The calibration scans the model is trained on, one folder per batch |
+
+## Hardware
+
+Wiring, as in the header of the sketch:
+
+| Part | Connection |
+|---|---|
+| AS7343 #1 (transmission) | 3.3V, GND, SDA → A1, SCL → A0 |
+| AS7343 #2 (90° scatter, optional) | 3.3V, GND, SDA → A4, SCL → A5 |
+| White LED | D3 → 150 Ω → LED → GND |
+| UV LED | 5V (VUSB) → 100 Ω → UV LED → BC547B collector; emitter → GND; D2 → 1 kΩ → base |
+
+Both sensors have the same I²C address (0x39), so each one needs its own bus. If the scatter
+sensor is missing, everything still works and the scatter values are left empty.
+
+The cuvette path length is 1 cm.
+
+## Setup
+
+1. **Firmware.** In the Arduino IDE:
+   - install the **Arduino Mbed OS Nano Boards** board package;
+   - install the **SparkFun AS7343** library from the Library Manager;
+   - open `firmware/spectro_session/spectro_session.ino` and upload it to the Nano 33 BLE Sense Rev2.
+
+   Close the Serial Monitor afterwards: the Python program needs the port.
+2. **Python.** With Python 3:
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+## Measuring a juice
+
+```bash
+python spectro_session.py /dev/cu.usbmodemXXXX      # macOS; on Windows use e.g. COM3
+```
+
+Pick **1) Single measurement** and follow the prompts:
+
+1. Put the **blank** in: a cuvette of the liquid you diluted the juice with (e.g. water). The
+   sensor sets its exposure and takes a dark reading and a blank reading. You can reuse the same
+   blank for several samples.
+2. Put the **sample** in, give it a name, and wait about 20 s.
+
+Example output:
+
+```
+   Juice ID: most like APPLE (71 %, 6.0 deg from its reference shape) - uncertain
+   Concentration: 0.0941 +/- 0.0511 relative (x neat apple juice, if it is apple; ...)
+   ! LOW CONCENTRATION LIMIT: A below the channel LOQ (10 x blank SD) at 600 nm (1 of 8 channels); ...
+```
+
+How to read it:
+
+- **Juice ID.** The juice whose absorbance shape is closest to the sample's, with a
+  probability. It is *confident*, *uncertain* (another juice fits almost as well, which is
+  then named) or *provisional* (the sample is too concentrated to be sure).
+- **Concentration** is relative to the juice as it was in the cuvette: 1 = neat juice,
+  0.1 = 1 part juice in 10. If you diluted the sample before measuring, multiply by your
+  dilution factor.
+- **Dilute and remeasure.** The sample is too concentrated: no concentration is given. Dilute it
+  (e.g. 1:10) and measure again. Orange and pineapple are calibrated up to 0.1, apple and
+  blackcurrant up to 1.0.
+- **LOW CONCENTRATION LIMIT.** The sample is so dilute that at least one channel is below its
+  limit of quantification (10 × the blank noise). The value is still shown, but treat it as
+  approximate; a less diluted sample gives a more reliable reading.
+- **Not detected.** Every channel is below its limit of quantification: the cuvette reads like
+  a blank, so no juice and no concentration are given.
+
+Each session is saved in its own folder, `session_<date>_<time>/`, in the folder you ran the
+program from. It contains the scans (`.csv`), a plot (`.png`) and a full log (`.log`).
+`device_health.csv` keeps one row per blank across all sessions to warn you about a dimming LED
+or a failing channel.
+
+The other menu items are instrument tests: a concentration series (calibration of any
+dye or juice), LED brightness hysteresis, LED warm-up / cool-down, blank drift, and a
+scatter-sensor check.
+
+## How the model works
+
+On each channel, Beer–Lambert gives A = ε·l·c. Over the 8 channels used (405, 425, 450, 475,
+515, 550, 555, 600 nm), the absorbance of a juice is therefore a vector whose **direction**
+depends only on the juice and whose **length** grows with concentration.
+
+- Each juice has a unit *characteristic vector*, the average direction of its calibration scans.
+- A sample is labelled with the juice whose vector is at the smallest angle to it.
+- Its concentration comes from its length along that vector, through a straight-line
+  calibration.
+
+The notebook explains every step and every number, including how the channels and training
+ranges were chosen.
+
+### Validation
+
+Every calibration scan was classified by a model rebuilt without it (leave-one-out). Leaving
+out a whole batch at a time gives the same result.
+
+| juice | accuracy | scans |
+|---|---|---|
+| apple | 100 % | 30 |
+| blackcurrant | 97 % | 30 |
+| orange | 80 % | 15 |
+| pineapple | 80 % | 15 |
+| **overall** | **92 %** | **90** |
+
+The only mix-up between juices is orange ↔ pineapple, whose spectra are similar. Every
+wrong call was flagged *uncertain*.
+
+### Limits
+
+- The model was trained on one carton of each juice, so a different brand may not match
+  as closely.
+- Concentration is only calibrated up to 0.1 for orange and pineapple and up to 1.0 for apple
+  and blackcurrant. Apple and blackcurrant have no calibration scans below 0.1.
+
+## Retraining with your own data
+
+1. Measure a dilution series with menu **2) Concentration series**.
+2. Copy that session's `.csv` files into a new folder in `calibration_data/`.
+3. In the first code cell of `juice_classification.ipynb`, add the folder to `JUICES` (and to
+   `COLOURS` and `TRAIN_MAX` if it is a new juice).
+4. Run the notebook from top to bottom. It writes a new `juice_model.json` next to
+   `spectro_session.py`.
+5. Restart `spectro_session.py` to load the new model.

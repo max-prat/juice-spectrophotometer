@@ -1,0 +1,10 @@
+# Python / Jupyter
+__pycache__/
+.ipynb_checkpoints/
+
+# macOS
+.DS_Store
+
+# Your own measurement sessions (created by spectro_session.py when run from this folder)
+/session_*/
+/device_health.csv
