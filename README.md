@@ -78,7 +78,7 @@ Summary of the connections:
 |---|---|
 | AS7343 #1 (transmission) | 3.3V, GND, SDA → A1, SCL → A0 |
 | AS7343 #2 (90° scatter, optional) | 3.3V, GND, SDA → A4, SCL → A5 |
-| White LED | D3 → 150 Ω → LED → GND |
+| White LED | D3 → 10 Ω → LED → GND (current limited mainly by the pin itself, ≈ 2–2.5 mA) |
 | UV LED | 5V (VUSB) → 100 Ω → UV LED → BC547B collector; emitter → GND; D2 → 1 kΩ → base |
 
 Both sensors have the same I²C address (0x39), so each one needs its own bus. If the scatter
@@ -146,8 +146,7 @@ program from. It contains the scans (`.csv`), a plot (`.png`) and a full log (`.
 or a failing channel.
 
 The other menu items are instrument tests: a concentration series (calibration of any
-dye or juice), LED brightness hysteresis, LED warm-up / cool-down, blank drift, and a
-scatter-sensor check.
+dye or juice), LED brightness hysteresis, LED warm-up / cool-down, and blank drift.
 
 ## How the model works
 

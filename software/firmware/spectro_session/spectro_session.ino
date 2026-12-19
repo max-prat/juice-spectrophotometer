@@ -3,7 +3,7 @@
 //   AS7343 #1 (transmission): 2-5V -> 3.3V, GND -> GND, SDA -> A1, SCL -> A0  (MbedI2C bus)
 //   AS7343 #2 (90 deg scatter): 2-5V -> 3.3V, GND -> GND, SDA -> A4, SCL -> A5 (Wire bus)
 //     Optional: if it is not found the sketch runs as before and scatter values are NaN.
-//   White LED: D3 -> 150 ohm -> LED -> GND                          (10 kHz PWM)
+//   White LED: D3 -> 10 ohm -> LED -> GND                           (10 kHz PWM)
 //   UV LED:    +5V (VUSB) -> 100 ohm -> UV LED -> BC547B collector; emitter -> GND;
 //              D2 -> 1 kohm -> base                                 (10 kHz PWM)
 //

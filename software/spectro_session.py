@@ -20,8 +20,6 @@ Menu (pick by number, q to finish; the blank can be reused between tests):
                                 recommended wait between scans
   5) Blank drift                fresh blank, then the blank again at 5, 10, 15, 30, 60 min ->
                                 drift in A per hour, recommended re-blank interval
-  6) Check scatter sensor       I2C scan of both buses + one scatter test reading
-                                (also runs automatically on connect; silent if all is well)
 Every blank = auto-expose (gain + ASTEP so the blank peaks at ~60k counts) + dark + blank.
 In tests 1 and 2, every scan (blank included) ends with ONE prompt: r + Enter throws that
 scan away and takes a new one at once; Enter keeps it and moves on (test 2: next scan;
@@ -229,53 +227,6 @@ def run_scan(ser, cmd, full=False):
 
 
 _warned_no_scat = [False]
-
-
-def check_scatter(ser, verbose=True):
-    """Ask the sketch ('c') for an I2C scan of both buses + one scatter test reading.
-    Returns "ok", "read_failed", "missing" or "old_sketch" and prints what to do."""
-    ser.reset_input_buffer()
-    ser.timeout = 10
-    ser.write(b"c")
-    lines = []
-    while True:
-        line = read_line(ser)
-        if not line:
-            status = "old_sketch"
-            break
-        if line.startswith(("I2C,", "INFO")):
-            lines.append(line)
-        elif line.startswith("VERSION,"):
-            slog.state["sketch"] = line.split(",", 1)[1]
-        elif line.startswith("SCATTER,"):
-            _, found, read, peak = (line.split(",") + ["", "", ""])[:4]
-            status = "missing" if found != "found" else ("ok" if read == "read_ok" else "read_failed")
-            break
-    slog.state["scatter"] = status
-    if status == "old_sketch":
-        slog.state["sketch"] = "older than 2026-12-09 (no check command)"
-    if status == "ok" and not verbose:
-        return status
-    print("\nScatter sensor check:")
-    for l in lines:
-        if l.startswith("I2C,"):
-            bus, *addrs = l.split(",")[1:]
-            print(f"   I2C bus {bus}: " + (", ".join(addrs) if addrs else "no devices"))
-        else:
-            print("   " + l)
-    if status == "old_sketch":
-        print("   No reply to the check: the board is running an older sketch. Upload the current\n"
-              "   spectro_session/spectro_session.ino - older sketches send no scatter data at all.")
-    elif status == "missing":
-        print("   Scatter sensor NOT found at 0x39 on A4/A5 - scatter values will be NaN.\n"
-              "   Check: 2-5V -> 3.3V, GND, SDA -> A4, SCL -> A5 (not swapped), seated jumpers.\n"
-              "   If the scan above lists no 0x39 on scatter_A4_A5, it is wiring or power.")
-    elif status == "read_failed":
-        print("   Scatter sensor found but its test reading failed (timeout or I2C error).\n"
-              "   Try scatter_sensor_test.ino on its own; check for a loose SDA/SCL contact.")
-    else:
-        print(f"   OK - test reading under the UV LED peaked at {peak} counts (2048x).")
-    return status
 
 
 def scatter_norm(sc, sd0):
@@ -828,18 +779,12 @@ def analyse_drift(stem, rows, tol):
     print(f"Saved {stem}.png")
 
 
-def test_check(sess):
-    """I2C scan of both sensors' buses + a scatter test reading."""
-    check_scatter(sess.ser)
-
-
 TESTS = [
     ("Single measurement", test_single),
     ("Concentration series (serial dilution)", test_concentration),
     ("LED brightness hysteresis test", test_hysteresis),
     ("LED warm-up / cool-down test (how long to wait between scans)", test_thermal),
     ("Blank drift test (blank re-measured at 5, 10, 15, 30, 60 min)", test_drift),
-    ("Check scatter sensor (I2C scan + test reading)", test_check),
 ]
 
 
@@ -882,7 +827,6 @@ def run_menu(port, name):
     with serial.Serial(port, 115200, timeout=2) as raw:
         ser = slog.LoggedSerial(raw)                # every line to/from the board is logged
         wait_ready(ser)
-        check_scatter(ser, verbose=False)          # silent if the scatter sensor is fine
         sess = Session(ser, name)
         while True:
             choice = menu()
