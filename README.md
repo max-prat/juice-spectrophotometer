@@ -16,7 +16,7 @@ second AS7343 that measures 90° scatter.
 | `software/session_log.py`, `led_hysteresis.py`, `led_thermal.py` | Helpers for logging and for the LED test menus |
 | `software/juice_classification.ipynb` | Builds and validates the model from the calibration data; re-run it to retrain |
 | `software/calibration_data/` | The calibration scans the model is trained on, one folder per batch |
-| `hardware/` | 3D-printed enclosure and optical block: OpenSCAD sources, ready-to-print STLs and an assembly drawing |
+| `hardware/` | 3D-printed enclosure and optical block (OpenSCAD sources, ready-to-print STLs, assembly drawing) and wiring diagrams in `hardware/wiring/` |
 | `requirements.txt` | Python packages needed |
 
 ## Hardware
@@ -58,7 +58,21 @@ slot for a diffuser that is no longer used: leave it empty.
 
 ### Wiring
 
-As in the header of the sketch:
+Breadboard layout (the Nano and the resistors on a 30-row half-size breadboard; the LEDs and
+sensors sit in the printed block and are wired back to it):
+
+![Breadboard wiring](hardware/wiring/breadboard.png)
+
+White LED, driven directly from pin D3:
+
+![White LED circuit](hardware/wiring/white_led_circuit.png)
+
+UV LED, powered from 5 V (VUSB) and switched by a BC547B transistor from pin D2, since its
+forward voltage is too close to the 3.3 V a Nano pin can supply:
+
+![UV LED circuit](hardware/wiring/uv_led_circuit.png)
+
+Summary of the connections:
 
 | Part | Connection |
 |---|---|
