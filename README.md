@@ -2,14 +2,14 @@
 
 A low-cost spectrophotometer that identifies a fruit juice (apple, blackcurrant, orange or
 pineapple) from one absorbance scan and estimates how concentrated it is. It uses an Arduino
-Nano 33 BLE Sense Rev2 with an AS7343 12-channel spectral sensor (405–855 nm), plus an optional
-second AS7343 that measures 90° scatter.
+Nano 33 BLE Sense Rev2 with an AS7343 12-channel spectral sensor (405–855 nm) measuring the light
+transmitted through the cuvette.
 
 ## What is in this repository
 
 | Path | What it is |
 |---|---|
-| `software/firmware/spectro_session/spectro_session.ino` | Arduino sketch: controls the LEDs and both sensors, and answers commands over USB serial |
+| `software/firmware/spectro_session/spectro_session.ino` | Arduino sketch: controls the LEDs and the sensor, and answers commands over USB serial |
 | `software/spectro_session.py` | The program you run on your computer: takes the blank and sample scans, then shows the spectrum, juice ID and concentration |
 | `software/juice_classifier.py` | Juice identification and concentration rules (used by `spectro_session.py`) |
 | `software/juice_model.json` | The trained juice model (made by the notebook) |
@@ -30,10 +30,10 @@ shared dimensions are in `params.scad`.
 
 | Part | STL | Qty | Notes |
 |---|---|---|---|
-| Optical block | `block.stl` | 1 | upright as modelled; holds the cuvette, both LEDs and both sensors |
+| Optical block | `block.stl` | 1 | upright as modelled; holds the cuvette, both LEDs and the sensor |
 | Cap | `cap.stl` | 1 | upside down (hood top on the bed); lifts straight off and blocks room light |
 | Base plate | `base.stl` | 1 | flat; the block sits on its pad, and a half-size breadboard drops into its tray |
-| Sensor cover | `sensor_cover.stl` | 2 | flat; its pegs locate each AS7343 board on its 3 mm aperture |
+| Sensor cover | `sensor_cover.stl` | 2 | flat; one locates the AS7343 board on its 3 mm aperture with its pegs, the other closes the unused side port so no room light gets in |
 | LED clamp plate | `led_clamp.stl` | 1 | flat; holds both LEDs in their bores |
 | Nut-trap test | `nut_trap_test.stl` | 1 | print first, to check the M3 nuts fit their traps |
 | Sensor alignment gauge | `sensor_alignment_gauge.stl` | 1 | optional; checks the sensor window is centred on the aperture |
@@ -46,13 +46,13 @@ Bought parts:
   sensor covers, 2 hold the LED clamp. Each nut is slid into a trap in the block, then pulled
   into its seat with a screw.
 - White LED (Nichia NSPW570DS) and near-UV LED (VCC VAOL-5GUV0T4).
-- Two Pimoroni AS7343 boards, an Arduino Nano 33 BLE Sense Rev2 and a 30-row half-size
+- One Pimoroni AS7343 board, an Arduino Nano 33 BLE Sense Rev2 and a 30-row half-size
   breadboard.
 - Cuvettes with a 10 mm path length.
 
 `assembly.scad` is a preview of the whole assembly only; don't print it. It shows the block
 turned 90° from how it is used. In the current build (drawing above) the LEDs face the back,
-the transmission sensor faces the front and the scatter sensor faces the breadboard. The four
+the transmission sensor faces the front, and the side facing the breadboard is closed with the second sensor cover. The four
 base screws are symmetric, so the block fits the base either way round. The block still has a
 slot for a diffuser that is no longer used: leave it empty.
 
@@ -76,13 +76,14 @@ Summary of the connections:
 
 | Part | Connection |
 |---|---|
-| AS7343 #1 (transmission) | 3.3V, GND, SDA → A1, SCL → A0 |
-| AS7343 #2 (90° scatter, optional) | 3.3V, GND, SDA → A4, SCL → A5 |
+| AS7343 (transmission) | 3.3V, GND, SDA → A1, SCL → A0 |
 | White LED | D3 → 10 Ω → LED → GND (current limited mainly by the pin itself, ≈ 2–2.5 mA) |
 | UV LED | 5V (VUSB) → 100 Ω → UV LED → BC547B collector; emitter → GND; D2 → 1 kΩ → base |
 
-Both sensors have the same I²C address (0x39), so each one needs its own bus. If the scatter
-sensor is missing, everything still works and the scatter values are left empty.
+The breadboard diagram and the assembly drawing still show a second AS7343 (#2, "90° scatter",
+on A4/A5). It was used in early tests and is no longer part of the device: leave it out. The
+calibration data in `software/calibration_data/` was recorded with it connected, so most of those
+files have extra scatter columns (`scat_*`, `ODs_*`); the notebook ignores them.
 
 The cuvette path length is 1 cm.
 

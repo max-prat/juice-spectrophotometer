@@ -7,15 +7,14 @@
                     It ends with a summary (scans, repeats, warnings, failed reads, files).
 
 device_health.csv   One row per blank, appended across ALL sessions (kept in the folder you
-                    run the script from). Each row holds LED brightness as seen by both
-                    sensors, dark levels, scatter-sensor status and the sketch version.
+                    run the script from). Each row holds the LED brightness seen by the
+                    sensor and the dark level.
                     After each blank the new row is compared with the median of the earlier
                     ones, and anything unusual is printed and logged:
                       LED index < 80 % of usual  -> LED dimming, misalignment, dirty optics
                       LED index > 125 % of usual -> changed setup or stray light
                       one channel off, others normal -> that channel / filter / optics
                       dark counts high           -> light leak or sensor fault
-                      scatter sensor missing or failing reads
 
 LED brightness index = (blank - dark) / (integration steps x gain), i.e. counts per step at
 1x gain. It does not depend on the auto-exposure settings, so it can be compared between
@@ -45,7 +44,7 @@ DARK_LIMIT = 50                 # counts; dark above this (and 3x usual) is flag
 _log = None
 _path = None
 counts = Counter()
-state = {"scatter": "not_checked", "sketch": "unknown", "session": None}
+state = {"session": None}
 _orig_input = builtins.input
 
 
@@ -110,10 +109,6 @@ class LoggedSerial:
             write("RX", line)
             if line.startswith("DATA,") and "NaN" in line:
                 counts["transmission_NaN_lines"] += 1
-            elif line.startswith("SCAT,") and "NaN" in line:
-                counts["scatter_NaN_lines"] += 1
-            elif line.startswith("INFO: scatter saturated"):
-                counts["scatter_gain_drops"] += 1
             elif line.startswith(("WARN", "ERROR")):
                 counts["board_warnings"] += 1
             elif line == "END":
@@ -166,7 +161,6 @@ def close():
     if _log is None:
         return
     summary = ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "nothing recorded"
-    write("SUM", f"scatter sensor: {state['scatter']}, sketch: {state['sketch']}")
     write("SUM", summary)
     files = sorted(f for f in glob.glob(f"{state['session']}*") if not f.endswith(".log"))
     if files:
@@ -183,25 +177,22 @@ def close():
 
 # ---------------------------------------------------------------- device health
 def _fields(wl):
-    return (["timestamp", "session", "sketch", "scatter_status", "flags",
+    return (["timestamp", "session", "flags",
              "uv_gain", "uv_astep", "white_gain", "white_astep",
-             "uv_led_index", "white_led_index", "scat_uv_index", "scat_white_index",
-             "trans_dark_max", "scat_dark_max"]
-            + [f"idx_{w}" for w in wl] + [f"sidx_{w}" for w in wl])
+             "uv_led_index", "white_led_index", "trans_dark_max"]
+            + [f"idx_{w}" for w in wl])
 
 
-def _indices(wl, settings, D, B, SD, S):
-    """LED brightness index per channel for the transmission (idx) and scatter (sidx) sensors."""
+def _indices(wl, settings, D, B):
+    """LED brightness index per channel."""
     uv = wl <= 425
     steps = np.where(uv, 100 * (settings["uv_astep"] + 1), 100 * (settings["white_astep"] + 1))
     gain = np.where(uv, settings["uv_gain"], settings["white_gain"])
     fs = np.minimum(steps, 65535)
     idx = (B - D) / (steps * gain)
     idx[B >= 0.98 * fs] = np.nan                               # saturated: no information
-    sidx = (S - SD) / (steps * 2048.0) if S is not None else np.full(len(wl), np.nan)
     med = lambda a: float(np.nanmedian(a)) if np.isfinite(a).any() else np.nan
-    return idx, sidx, {"uv_led_index": med(idx[uv]), "white_led_index": med(idx[~uv]),
-                       "scat_uv_index": med(sidx[uv]), "scat_white_index": med(sidx[~uv])}
+    return idx, {"uv_led_index": med(idx[uv]), "white_led_index": med(idx[~uv])}
 
 
 def _history(wl, session):
@@ -218,23 +209,19 @@ def _f(v):
         return np.nan
 
 
-def record_blank(session, wl, settings, D, B, SD=None, S=None, when=None, quiet=False):
+def record_blank(session, wl, settings, D, B, when=None, quiet=False):
     """Append one health row for this blank and compare it with earlier sessions.
-    D, B: transmission dark / blank raw counts; SD, S: scatter dark / blank (2048x, raw)."""
+    D, B: dark / blank raw counts."""
     wl = np.asarray(wl)
     D, B = np.asarray(D, float), np.asarray(B, float)
-    SDa = None if SD is None else np.asarray(SD, float)
-    Sa = None if S is None else np.asarray(S, float)
-    idx, sidx, summ = _indices(wl, settings, D, B, SDa, Sa)
+    idx, summ = _indices(wl, settings, D, B)
     row = {"timestamp": (when or datetime.now()).isoformat(timespec="seconds"),
-           "session": session, "sketch": state["sketch"], "scatter_status": state["scatter"],
+           "session": session,
            "uv_gain": settings["uv_gain"], "uv_astep": settings["uv_astep"],
            "white_gain": settings["white_gain"], "white_astep": settings["white_astep"],
-           "trans_dark_max": float(np.nanmax(D)) if np.isfinite(D).any() else np.nan,
-           "scat_dark_max": float(np.nanmax(SDa)) if SDa is not None and np.isfinite(SDa).any() else np.nan}
+           "trans_dark_max": float(np.nanmax(D)) if np.isfinite(D).any() else np.nan}
     row.update(summ)
     row.update({f"idx_{w}": v for w, v in zip(wl, idx)})
-    row.update({f"sidx_{w}": v for w, v in zip(wl, sidx)})
 
     hist = _history(wl, session)
     msgs = report(row, hist, wl, show=not quiet)
@@ -255,9 +242,6 @@ def record_blank(session, wl, settings, D, B, SD=None, S=None, when=None, quiet=
 def report(row, hist, wl, show=True):
     """Health check of one blank against the earlier, unflagged ones. Returns the messages."""
     msgs = []
-    if row["scatter_status"] not in ("ok", "not_checked"):
-        msgs.append(f"scatter sensor status '{row['scatter_status']}' - scatter data unusable "
-                    "(menu option 6 for details)")
     good = [h for h in hist if not h.get("flags") or _f(h.get("flags")) == 0]
     base = good if len(good) >= MIN_HISTORY else hist      # baseline = sessions with no flags
     if len(base) < MIN_HISTORY:
@@ -265,60 +249,42 @@ def report(row, hist, wl, show=True):
                     f"comparisons start after {MIN_HISTORY}")
     else:
         ref = lambda k: np.nanmedian([_f(h.get(k)) for h in base])
-        ratio = {}
-        for k in ("uv_led_index", "white_led_index", "scat_uv_index", "scat_white_index"):
-            r0, now = ref(k), row[k]
-            ratio[k] = now / r0 if np.isfinite(r0) and r0 > 0 and np.isfinite(now) else np.nan
         off = lambda r: np.isfinite(r) and not (LOW <= r <= HIGH)
-        for led, tk, sk in (("UV", "uv_led_index", "scat_uv_index"),
-                            ("white", "white_led_index", "scat_white_index")):
-            rt, rs = ratio[tk], ratio[sk]
-            if not (off(rt) or off(rs)):
+        for led, k in (("UV", "uv_led_index"), ("white", "white_led_index")):
+            r0, now = ref(k), row[k]
+            r = now / r0 if np.isfinite(r0) and r0 > 0 and np.isfinite(now) else np.nan
+            if not off(r):
                 continue
-            word = lambda r: "LOW" if r < LOW else "HIGH"
-            seen = [f"transmission sensor {100 * rt:.0f} %" if np.isfinite(rt) else None,
-                    f"scatter sensor {100 * rs:.0f} %" if np.isfinite(rs) else None]
-            seen = ", ".join(x for x in seen if x)
-            if off(rt) and off(rs) and (rt < LOW) == (rs < LOW):
-                cause = ("both sensors see the change, so it is the LED itself (dimming, drive "
-                         "current, supply)" if rt < LOW else
-                         "both sensors see more light: LED current up, or stray light")
-            elif off(rt) and np.isfinite(rs):
-                cause = ("only the transmission sensor sees it, so the LED is fine: check the "
-                         "cuvette (dirty, wrong type), alignment, or the transmission sensor")
-            elif off(rs) and np.isfinite(rt):
-                cause = ("only the scatter sensor sees it: scatter sensor, its alignment, or a "
-                         "different cuvette/blank (scatter is very sensitive to these)")
+            if r < LOW:
+                msgs.append(f"LOW: {led} LED {100 * r:.0f} % of usual - LED dimming, misalignment, "
+                            "dirty cuvette or optics")
             else:
-                cause = ("LED dimming, misalignment, dirty cuvette or optics" if min(rt, rs) < LOW
-                         else "changed setup, different cuvette, or stray light")
-            msgs.append(f"{word(rt if off(rt) else rs)}: {led} LED vs usual - {seen} - {cause}")
+                msgs.append(f"HIGH: {led} LED {100 * r:.0f} % of usual - changed setup, different "
+                            "cuvette, or stray light")
 
         # Channel by channel: flag uneven changes within one LED's channels
-        for pre, sensor in (("idx_", "transmission"), ("sidx_", "scatter")):
-            for led, sel in (("UV", wl <= 425), ("white", wl > 425)):
-                rr = {}
-                for w in wl[sel]:
-                    r0, now = ref(f"{pre}{w}"), row[f"{pre}{w}"]
-                    if np.isfinite(r0) and r0 > 0 and np.isfinite(now):
-                        rr[int(w)] = now / r0
-                if len(rr) < 2:
-                    continue
-                vals = np.array(list(rr.values()))
-                med = np.median(vals)
-                odd = {w: r for w, r in rr.items() if not (LOW <= r / med <= HIGH)}
-                if odd:
-                    detail = ", ".join(f"{w} nm {100 * r:.0f} %" for w, r in rr.items()) \
-                        if len(rr) <= 3 else ", ".join(f"{w} nm {100 * r:.0f} %" for w, r in odd.items())
-                    msgs.append(f"{sensor} channels under the {led} LED changed unevenly ({detail} "
-                                "of usual) - one channel/filter, something in its light path, or "
-                                "an LED colour shift, rather than the LED as a whole")
+        for led, sel in (("UV", wl <= 425), ("white", wl > 425)):
+            rr = {}
+            for w in wl[sel]:
+                r0, now = ref(f"idx_{w}"), row[f"idx_{w}"]
+                if np.isfinite(r0) and r0 > 0 and np.isfinite(now):
+                    rr[int(w)] = now / r0
+            if len(rr) < 2:
+                continue
+            vals = np.array(list(rr.values()))
+            med = np.median(vals)
+            odd = {w: r for w, r in rr.items() if not (LOW <= r / med <= HIGH)}
+            if odd:
+                detail = ", ".join(f"{w} nm {100 * r:.0f} %" for w, r in rr.items()) \
+                    if len(rr) <= 3 else ", ".join(f"{w} nm {100 * r:.0f} %" for w, r in odd.items())
+                msgs.append(f"channels under the {led} LED changed unevenly ({detail} "
+                            "of usual) - one channel/filter, something in its light path, or "
+                            "an LED colour shift, rather than the LED as a whole")
 
-        for key, label in (("trans_dark_max", "transmission"), ("scat_dark_max", "scatter")):
-            r0, now = ref(key), row[key]
-            if np.isfinite(now) and now > DARK_LIMIT and (not np.isfinite(r0) or now > 3 * max(r0, 1)):
-                msgs.append(f"{label} dark is {now:.0f} counts (usual {r0:.0f}) "
-                            "- light leak (cap, room light) or sensor fault")
+        r0, now = ref("trans_dark_max"), row["trans_dark_max"]
+        if np.isfinite(now) and now > DARK_LIMIT and (not np.isfinite(r0) or now > 3 * max(r0, 1)):
+            msgs.append(f"dark is {now:.0f} counts (usual {r0:.0f}) "
+                        "- light leak (cap, room light) or sensor fault")
     flags = [m for m in msgs if not m.startswith("baseline")]
     if show:
         print("   Health check: " + ("all normal" if not flags else f"{len(flags)} item(s) - "
@@ -356,16 +322,8 @@ def backfill():
             continue
         d, b = darks[-1], blanks[-1]
         get = lambda r, pre: np.array([_f(r.get(f"{pre}{w}")) for w in wl])
-        G = get(b, "scat_gain_")
-        # scatter blank, dark-subtracted and scaled to 2048x (dark only known at 2048x)
-        S = np.where(G == 2048, (get(b, "scat_") - get(d, "scat_")), np.nan)
-        SD = np.zeros(len(wl))
-        scat = np.isfinite(S).any()
-        state["scatter"] = "ok" if scat else "no_data"
-        state["sketch"] = "unknown (backfilled)"
         when = datetime.fromisoformat(b["timestamp"]) if b.get("timestamp") else None
-        record_blank(session, wl, settings, get(d, "raw_"), get(b, "raw_"),
-                     SD if scat else None, S if scat else None, when=when, quiet=True)
+        record_blank(session, wl, settings, get(d, "raw_"), get(b, "raw_"), when=when, quiet=True)
         n += 1
         print(f"   {session}: added")
     print(f"Backfilled {n} session(s) into {HEALTH_FILE}")

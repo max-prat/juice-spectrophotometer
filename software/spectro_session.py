@@ -6,15 +6,14 @@ Upload spectro_session.ino first, and close the Arduino Serial Monitor.
 
 Menu (pick by number, q to finish; the blank can be reused between tests):
   1) Single measurement      blank -> one sample (more if you like) -> colour call + plot
-                             (absorbance + 90° scatter OD) + juice ID (if juice_model.json is
+                             (absorbance spectrum) + juice ID (if juice_model.json is
                              present): most likely juice, and its concentration when it is
                              inside the Beer-Lambert range - otherwise "dilute and remeasure".
                              Below the LOQ on any of the 8 model channels (or below the juice's
                              LOQ): flagged LOW CONCENTRATION LIMIT, value still reported;
                              below the LOQ on ALL 8 channels: "not detected", no value
                              (see juice_classification.ipynb)
-  2) Concentration series    blank repeats + a serial dilution -> slope, R², LOD per channel,
-                             for absorbance and for scatter OD
+  2) Concentration series    blank repeats + a serial dilution -> slope, R², LOD per channel
   3) LED brightness hysteresis  LED 0 -> 100 -> 0 % -> hysteresis, nonlinearity, noise
   4) LED warm-up / cool-down    LED held on, then watched cooling -> droop, time constants,
                                 recommended wait between scans
@@ -25,11 +24,6 @@ In tests 1 and 2, every scan (blank included) ends with ONE prompt: r + Enter th
 scan away and takes a new one at once; Enter keeps it and moves on (test 2: next scan;
 test 1: back to the menu, where 1 again measures the next sample with the same blank).
 
-90° scatter sensor (second AS7343 on A4/A5): read in the same LED-on window, same ATIME/ASTEP,
-gain 2048x (lowered for that scan only if it saturates, then scaled back to 2048x):
-  scatter OD  ODs = log10((S - S_dark) / (S0 - S_dark)),  S0 = blank scatter
-  (> 0 = the sample scatters more light than the blank)
-
 Output: every session gets its own folder, <session>/, holding all its files below;
         device_health.csv stays next to this script because it spans all sessions.
         <session>.log                  everything from this session, timestamped: console,
@@ -37,9 +31,9 @@ Output: every session gets its own folder, <session>/, holding all its files bel
                                        health checks, and a summary at the end
         juice_model.json               juice vectors + extinction coefficients (from
                                        juice_classification.ipynb); stays next to this script
-        device_health.csv              one row per blank across ALL sessions: LED brightness at
-                                       both sensors, dark, scatter status -> flags a dim LED,
-                                       a failing channel or a missing sensor (see session_log.py)
+        device_health.csv              one row per blank across ALL sessions: LED brightness and
+                                       dark level -> flags a dim LED or a failing channel
+                                       (see session_log.py)
         <session>.csv                  every scan (dark, blank, samples, dilutions)
         <session>.png                  single-measurement spectra
         <session>_settings.json        gain / ASTEP / full scale / LED % of the last blank
@@ -92,15 +86,10 @@ COLOUR_WHEEL = [
     (750, "red",          "blue-green (cyan)"),
 ]
 
-SCAT_GAIN_REF = 2048.0        # scatter counts are scaled to this gain before the OD
 EXPECTED_COLS = [f"T_{w}" for w in WL]
 RAW_COLS = [f"raw_{w}" for w in WL]
-SCAT_COLS = [f"scat_{w}" for w in WL]
-SGAIN_COLS = [f"scat_gain_{w}" for w in WL]
-OD_COLS = [f"ODs_{w}" for w in WL]
 A_COLS = [f"A_{w}" for w in WL]
-FIELDS = (["experiment", "type", "timestamp"] + RAW_COLS + A_COLS + ["peak_A_nm", "observed_colour"]
-          + SCAT_COLS + SGAIN_COLS + OD_COLS)
+FIELDS = ["experiment", "type", "timestamp"] + RAW_COLS + A_COLS + ["peak_A_nm", "observed_colour"]
 
 
 # ---------------------------------------------------------------- serial
@@ -182,16 +171,13 @@ def set_exposure(ser, part, gain_idx, astep):
     return get_settings(ser, cmd, timeout_s=5)
 
 
-def run_scan(ser, cmd, full=False):
-    """Send 'd', 's', 'w' or 'v'; return the 12 transmission counts in WL order (NaN = not read).
-    full=True also returns the scatter sensor: {"S": counts, "G": gain (x), "SD": dark at
-    that gain (NaN = gain stayed at 2048x, use the session dark)}."""
+def run_scan(ser, cmd):
+    """Send 'd', 's', 'w' or 'v'; return the 12 transmission counts in WL order (NaN = not read)."""
     ser.reset_input_buffer()
     ser.timeout = SCAN_TIMEOUT_S
     ser.write(cmd)
     cols = vals = None
     recording = False
-    extra = {}
     while True:
         line = read_line(ser)
         if not line:
@@ -206,35 +192,13 @@ def run_scan(ser, cmd, full=False):
             cols = line.split(",")[1:]
         elif recording and line.startswith("DATA,"):
             vals = [float(v) for v in line.split(",")[1:]]
-        elif recording and line.startswith(("SCAT,", "SGAIN,", "SDARK,")):
-            tag, *rest = line.split(",")
-            extra[tag] = np.array([float(v) for v in rest])
         elif recording and line == "END":
             break
     if cols != EXPECTED_COLS or vals is None or len(vals) != len(cols):
         raise RuntimeError("Sketch and script disagree on the data format - "
                            "upload the matching spectro_session.ino")
     d = dict(zip(cols, vals))
-    T = np.array([d[c] for c in EXPECTED_COLS])
-    if not full:
-        return T
-    nan = np.full(len(WL), np.nan)
-    if "SCAT" not in extra and not _warned_no_scat[0]:
-        print("   NOTE: the board sent no scatter data - upload the current spectro_session.ino")
-        _warned_no_scat[0] = True
-    sc = {"S": extra.get("SCAT", nan), "G": extra.get("SGAIN", nan), "SD": extra.get("SDARK", nan)}
-    return T, sc
-
-
-_warned_no_scat = [False]
-
-
-def scatter_norm(sc, sd0):
-    """Dark-subtracted scatter counts scaled to 2048x. Dark = the dark taken at the reduced
-    gain when the sketch lowered it, otherwise the session's 2048x dark scan (sd0)."""
-    G = sc["G"]
-    dark = np.where(np.isfinite(sc["SD"]), sc["SD"], np.where(G == SCAT_GAIN_REF, sd0, np.nan))
-    return (sc["S"] - dark) * (SCAT_GAIN_REF / G)
+    return np.array([d[c] for c in EXPECTED_COLS])
 
 
 # ---------------------------------------------------------------- maths
@@ -276,18 +240,13 @@ def fmt(v, decimals=None):
     return f"{v:.{decimals}f}" if decimals is not None else f"{v:.0f}"
 
 
-def make_row(name, kind, raw, A=None, peak_nm=None, observed="", sc=None, ODs=None):
+def make_row(name, kind, raw, A=None, peak_nm=None, observed=""):
     row = {"experiment": name, "type": kind,
            "timestamp": datetime.now().isoformat(timespec="seconds")}
     row.update({c: fmt(v) for c, v in zip(RAW_COLS, raw)})
     row.update({c: ("" if A is None else fmt(A[i], 4)) for i, c in enumerate(A_COLS)})
     row["peak_A_nm"] = "" if peak_nm is None else peak_nm
     row["observed_colour"] = observed
-    if sc is not None:
-        row.update({c: fmt(v) for c, v in zip(SCAT_COLS, sc["S"])})
-        row.update({c: fmt(v, 1) for c, v in zip(SGAIN_COLS, sc["G"])})
-    if ODs is not None:
-        row.update({c: fmt(v, 4) for c, v in zip(OD_COLS, ODs)})
     return row
 
 
@@ -300,32 +259,28 @@ def write_csv(path, rows):
 
 def setup_plot():
     plt.ion()
-    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(8, 8), sharex=True)
-    for a in (ax, ax2):
-        a.axvspan(395, 435, color="tab:purple", alpha=0.08, lw=0)
-        a.axhline(0, color="0.6", lw=0.8)
-        a.grid(alpha=0.3)
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.axvspan(395, 435, color="tab:purple", alpha=0.08, lw=0)
+    ax.axhline(0, color="0.6", lw=0.8)
+    ax.grid(alpha=0.3)
     ax.text(415, 0.98, "UV LED", transform=ax.get_xaxis_transform(),
             ha="center", va="top", fontsize=8, color="tab:purple")
     ax.set_title("AS7343 transmission absorbance")
     ax.set_ylabel("Absorbance  A = log₁₀(I₀ / I)")
-    ax2.set_title("90° scatter")
-    ax2.set_ylabel("Scatter OD = log₁₀(S / S₀)")
-    ax2.set_xlabel("Wavelength (nm)")
-    ax2.set_xticks([w for w in WL if w != 555])   # 550/555 labels would overlap
-    ax2.tick_params(axis="x", labelrotation=45)
+    ax.set_xlabel("Wavelength (nm)")
+    ax.set_xticks([w for w in WL if w != 555])   # 550/555 labels would overlap
+    ax.tick_params(axis="x", labelrotation=45)
     fig.tight_layout()
     plt.show(block=False)
     plt.pause(0.1)
-    return fig, (ax, ax2)
+    return fig, ax
 
 
-def add_to_plot(fig, axes, name, A, ODs, png):
-    for a, y in zip(axes, (A, ODs)):
-        a.plot(WL, y, "o-", label=name)
-        a.legend(fontsize=8)
-        a.relim()
-        a.autoscale_view()
+def add_to_plot(fig, ax, name, A, png):
+    ax.plot(WL, A, "o-", label=name)
+    ax.legend(fontsize=8)
+    ax.relim()
+    ax.autoscale_view()
     fig.tight_layout()
     fig.canvas.draw_idle()
     plt.pause(0.1)
@@ -354,7 +309,6 @@ class Session:
         self.csv_path, self.png_path = name + ".csv", name + ".png"
         self.rows = []
         self.D = self.I0 = self.settings = None
-        self.SD0 = self.S0 = None                  # scatter: 2048x dark, blank (dark-subtracted)
         self.blank_time = None
         self.fig = self.ax = None
 
@@ -381,57 +335,43 @@ class Session:
               f"ASTEP {s['white_astep']:.0f}, full scale {s['white_full_scale']:.0f}")
         while True:
             print("Dark scan (LEDs off)...")
-            D, dsc = run_scan(self.ser, b"d", full=True)
+            D = run_scan(self.ser, b"d")
             print("Blank scan...")
-            B, bsc = run_scan(self.ser, b"s", full=True)
+            B = run_scan(self.ser, b"s")
             warn_saturation("blank", B)
-            S0 = scatter_norm(bsc, dsc["S"])
-            print(f"   blank: transmission peak {np.nanmax(B):.0f} counts; scatter "
-                  + (f"peak {np.nanmax(S0):.0f} counts (2048x, dark-subtracted)"
-                     if np.isfinite(S0).any() else "not available"))
+            print(f"   blank: peak {np.nanmax(B):.0f} counts")
             if keep_or_repeat(next_prompt(next_step)) is not None:
                 break
             print("Repeating dark + blank...")
-        self.rows.append(make_row("dark", "dark", D, sc=dsc))
-        self.rows.append(make_row("blank", "blank", B, sc=bsc))
+        self.rows.append(make_row("dark", "dark", D))
+        self.rows.append(make_row("blank", "blank", B))
         self.save()
-        self.D, self.SD0, self.S0 = D, dsc["S"], S0
-        slog.record_blank(self.name, WL, self.settings, D, B,   # LED / sensor health vs history
-                          SD=np.zeros(len(WL)), S=S0 if np.isfinite(S0).any() else None)
+        self.D = D
+        slog.record_blank(self.name, WL, self.settings, D, B)   # LED / sensor health vs history
         self.I0 = B - self.D                       # dark-subtracted blank
         self.blank_time = datetime.now()
         self.blank_t = time.time()
         return True
 
     def measure(self, name, kind="sample", quiet=False, prompt=None, after=None):
-        """One sample scan -> (absorbance, scatter OD, answer), logged to the session CSV.
+        """One sample scan -> (absorbance, answer), logged to the session CSV.
         With a prompt, typing r throws the scan away and takes a new one at once; anything
         else keeps it and is returned as `answer` (e.g. the next sample's name).
         after(A), if given, runs on every scan before the prompt (e.g. the juice ID)."""
         ans = ""
         while True:
-            T, sc = run_scan(self.ser, b"s", full=True)
+            T = run_scan(self.ser, b"s")
             warn_saturation(name, T)
             A = log_ratio(self.I0, T - self.D)     # log10(I0 / I)
-            ODs = log_ratio(scatter_norm(sc, self.SD0), self.S0)
             peak_nm, peak_A, absorbed, observed = colour_call(A)
             if quiet:
                 i = np.nanargmax(np.where(WL <= COLOUR_MAX_NM, A, np.nan))
-                print(f"   A = {A[i]:.3f} at {WL[i]} nm", end="")
+                print(f"   A = {A[i]:.3f} at {WL[i]} nm")
             elif absorbed:
                 print(f"   Peak absorbance A = {peak_A:.3f} at {peak_nm} nm ({absorbed} absorbed)"
-                      f"\n   -> dye most likely looks {observed.upper()}", end="")
+                      f"\n   -> dye most likely looks {observed.upper()}")
             else:
-                print(f"   -> {observed}", end="")
-            if np.isfinite(ODs).any():
-                k = np.nanargmax(np.abs(ODs))
-                print(f"   | scatter OD {ODs[k]:+.3f} at {WL[k]} nm")
-            else:
-                print()
-            low = np.isfinite(sc["G"]) & (sc["G"] < SCAT_GAIN_REF)
-            if low.any():
-                print(f"   scatter gain lowered to {np.nanmin(sc['G']):g}x at "
-                      f"{', '.join(map(str, WL[low]))} nm (OD from gain-scaled counts)")
+                print(f"   -> {observed}")
             if after is not None:
                 after(A)
             if prompt is None:
@@ -440,9 +380,9 @@ class Session:
             if ans is not None:
                 break
             print(f"Repeating '{name}'...")
-        self.rows.append(make_row(name, kind, T, A, peak_nm, observed, sc, ODs))
+        self.rows.append(make_row(name, kind, T, A, peak_nm, observed))
         self.save()
-        return A, ODs, ans
+        return A, ans
 
 
 # ---------------------------------------------------------------- tests
@@ -499,9 +439,9 @@ def test_single(sess):
     if not name:
         return
     print(f"Scanning '{name}' (~20 s)...")
-    A, ODs, _ = sess.measure(name, prompt="   r + Enter = repeat this scan (re-seat first)\n"
+    A, _ = sess.measure(name, prompt="   r + Enter = repeat this scan (re-seat first)\n"
                                           "   Enter = back to menu: ", after=juice_id)
-    add_to_plot(sess.fig, sess.ax, name, A, ODs, sess.png_path)
+    add_to_plot(sess.fig, sess.ax, name, A, sess.png_path)
 
 
 def test_concentration(sess):
@@ -535,25 +475,25 @@ def test_concentration(sess):
     if not sess.ensure_blank(next_step=steps[0][3]):
         input(f"\n{steps[0][3].capitalize()}, then press Enter... ")
 
-    blank_A, records = [], []                      # records: (conc, rep, A, ODs)
+    blank_A, records = [], []                      # records: (conc, rep, A)
     for i, (name, kind, c, what) in enumerate(steps):
         label = what.split("(")[1].rstrip(")") if c is None else what.replace("insert ", "", 1)
         print(f"\n[{i + 1}/{len(steps)}] Scanning {label}...")
         nxt = steps[i + 1][3] if i + 1 < len(steps) else None
-        A, ODs, _ = sess.measure(name, kind, quiet=True, prompt=next_prompt(nxt))
+        A, _ = sess.measure(name, kind, quiet=True, prompt=next_prompt(nxt))
         if c is None:
-            blank_A.append((A, ODs))
+            blank_A.append(A)
         else:
-            records.append((c, int(name.rsplit("_r", 1)[1]), A, ODs))
+            records.append((c, int(name.rsplit("_r", 1)[1]), A))
 
     stem = f"{sess.name}_conc_{dye}"
     with open(stem + ".csv", "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["dye", f"conc_{unit}", "rep"] + A_COLS + OD_COLS)
-        for r, (A, ODs) in enumerate(blank_A):
-            w.writerow([dye, 0, f"blank{r + 1}"] + [fmt(v, 4) for v in A] + [fmt(v, 4) for v in ODs])
-        for c, r, A, ODs in records:
-            w.writerow([dye, f"{c:g}", r] + [fmt(v, 4) for v in A] + [fmt(v, 4) for v in ODs])
+        w.writerow(["dye", f"conc_{unit}", "rep"] + A_COLS)
+        for r, A in enumerate(blank_A):
+            w.writerow([dye, 0, f"blank{r + 1}"] + [fmt(v, 4) for v in A])
+        for c, r, A in records:
+            w.writerow([dye, f"{c:g}", r] + [fmt(v, 4) for v in A])
 
     analyse_concentration(stem, dye, unit, conc, records, blank_A)
 
@@ -579,67 +519,57 @@ def fit_channels(signal, c_all, Y, sd_blank, unit):
 
 def analyse_concentration(stem, dye, unit, conc, records, blank_A):
     c_all = np.array([rec[0] for rec in records])
-    sets = {"A": (np.array([rec[2] for rec in records]), [b[0] for b in blank_A]),
-            "ODs": (np.array([rec[3] for rec in records]), [b[1] for b in blank_A])}
-
-    summary, peaks = [], {}
-    for sig, (Y, blanks) in sets.items():
-        sd = np.nanstd(np.array(blanks), axis=0, ddof=1) if len(blanks) > 1 \
-            else np.full(len(WL), np.nan)
-        rows = fit_channels(sig, c_all, Y, sd, unit)
-        summary += rows
-        if not rows:
-            continue
-        top = np.nanmean(Y[c_all == max(conc)], axis=0)
-        cand = np.where(WL <= COLOUR_MAX_NM, np.abs(top), np.nan) if sig == "A" else np.abs(top)
-        if np.isfinite(cand).any():
-            pk = int(np.nanargmax(cand))
-            fit = next((x for x in rows if x["wavelength_nm"] == WL[pk]), None)
-            if fit:
-                peaks[sig] = (pk, fit)
-
+    Y = np.array([rec[2] for rec in records])
+    sd = np.nanstd(np.array(blank_A), axis=0, ddof=1) if len(blank_A) > 1 \
+        else np.full(len(WL), np.nan)
+    summary = fit_channels("A", c_all, Y, sd, unit)
     if not summary:
         print("Not enough valid points to fit.")
         return
+    peak = None
+    top = np.nanmean(Y[c_all == max(conc)], axis=0)
+    cand = np.where(WL <= COLOUR_MAX_NM, np.abs(top), np.nan)
+    if np.isfinite(cand).any():
+        pk = int(np.nanargmax(cand))
+        fit = next((x for x in summary if x["wavelength_nm"] == WL[pk]), None)
+        if fit:
+            peak = (pk, fit)
+
     with open(stem + "_summary.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(summary[0]))
         w.writeheader()
         for x in summary:
             w.writerow({k: (f"{v:.5g}" if isinstance(v, float) else v) for k, v in x.items()})
 
-    names = {"A": "absorbance", "ODs": "scatter OD"}
-    label = {"A": "Absorbance", "ODs": "Scatter OD"}
     print()
-    for sig, (pk, x) in peaks.items():
-        print(f"{dye} {names[sig]}: peak channel {WL[pk]} nm  slope {x['slope_per_unit']:.4f} /{unit}  "
+    if peak:
+        pk, x = peak
+        print(f"{dye} absorbance: peak channel {WL[pk]} nm  slope {x['slope_per_unit']:.4f} /{unit}  "
               f"intercept {x['intercept']:+.4f}  R² {x['r_squared']:.4f}  "
               f"LOD {x[f'LOD_{unit}']:.3g} {unit}")
-    if "A" in peaks and np.nanmax(sets["A"][0][:, peaks["A"][0]]) > 1.5:
-        print("   Note: A > 1.5 at the top concentration - check those points for curvature.")
+        if np.nanmax(Y[:, pk]) > 1.5:
+            print("   Note: A > 1.5 at the top concentration - check those points for curvature.")
     print(f"Saved {stem}.csv and {stem}_summary.csv")
 
-    fig, axes = plt.subplots(2, 2, figsize=(11, 8))
-    for row, sig in enumerate(("A", "ODs")):
-        Y = sets[sig][0]
-        a1, a2 = axes[row]
-        for c in conc:
-            a1.plot(WL, np.nanmean(Y[c_all == c], axis=0), "o-", ms=3, label=f"{c:g} {unit}")
-        a1.set_xlabel("Wavelength (nm)")
-        a1.set_ylabel(label[sig])
-        a1.set_title(f"{dye}: {names[sig]} spectra by concentration")
-        a1.legend(fontsize=7)
-        a1.grid(alpha=0.3)
-        if sig in peaks:
-            pk, x = peaks[sig]
-            a2.plot(c_all, Y[:, pk], "o", label="scans")
-            xs = np.linspace(0, max(conc), 50)
-            a2.plot(xs, x["slope_per_unit"] * xs + x["intercept"], "-",
-                    label=f"fit, R² = {x['r_squared']:.4f}")
-            a2.set_ylabel(f"{label[sig]} at {WL[pk]} nm")
-            a2.legend(fontsize=8)
-        a2.set_xlabel(f"Concentration ({unit})")
-        a2.set_title(f"{label[sig]} vs concentration")
-        a2.grid(alpha=0.3)
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 4.5))
+    for c in conc:
+        a1.plot(WL, np.nanmean(Y[c_all == c], axis=0), "o-", ms=3, label=f"{c:g} {unit}")
+    a1.set_xlabel("Wavelength (nm)")
+    a1.set_ylabel("Absorbance")
+    a1.set_title(f"{dye}: absorbance spectra by concentration")
+    a1.legend(fontsize=7)
+    a1.grid(alpha=0.3)
+    if peak:
+        pk, x = peak
+        a2.plot(c_all, Y[:, pk], "o", label="scans")
+        xs = np.linspace(0, max(conc), 50)
+        a2.plot(xs, x["slope_per_unit"] * xs + x["intercept"], "-",
+                label=f"fit, R² = {x['r_squared']:.4f}")
+        a2.set_ylabel(f"Absorbance at {WL[pk]} nm")
+        a2.legend(fontsize=8)
+    a2.set_xlabel(f"Concentration ({unit})")
+    a2.set_title("Absorbance vs concentration")
+    a2.grid(alpha=0.3)
     fig.tight_layout()
     fig.savefig(stem + ".png", dpi=150)
     plt.pause(0.1)
