@@ -9,14 +9,15 @@ second AS7343 that measures 90° scatter.
 
 | Path | What it is |
 |---|---|
-| `firmware/spectro_session/spectro_session.ino` | Arduino sketch: controls the LEDs and both sensors, and answers commands over USB serial |
-| `spectro_session.py` | The program you run on your computer: takes the blank and sample scans, then shows the spectrum, juice ID and concentration |
-| `juice_classifier.py` | Juice identification and concentration rules (used by `spectro_session.py`) |
-| `juice_model.json` | The trained juice model (made by the notebook) |
-| `session_log.py`, `led_hysteresis.py`, `led_thermal.py` | Helpers for logging and for the LED test menus |
-| `juice_classification.ipynb` | Builds and validates the model from the calibration data; re-run it to retrain |
-| `calibration_data/` | The calibration scans the model is trained on, one folder per batch |
+| `software/firmware/spectro_session/spectro_session.ino` | Arduino sketch: controls the LEDs and both sensors, and answers commands over USB serial |
+| `software/spectro_session.py` | The program you run on your computer: takes the blank and sample scans, then shows the spectrum, juice ID and concentration |
+| `software/juice_classifier.py` | Juice identification and concentration rules (used by `spectro_session.py`) |
+| `software/juice_model.json` | The trained juice model (made by the notebook) |
+| `software/session_log.py`, `led_hysteresis.py`, `led_thermal.py` | Helpers for logging and for the LED test menus |
+| `software/juice_classification.ipynb` | Builds and validates the model from the calibration data; re-run it to retrain |
+| `software/calibration_data/` | The calibration scans the model is trained on, one folder per batch |
 | `hardware/` | 3D-printed enclosure and optical block: OpenSCAD sources, ready-to-print STLs and an assembly drawing |
+| `requirements.txt` | Python packages needed |
 
 ## Hardware
 
@@ -78,7 +79,7 @@ The hardware files are licensed under CERN-OHL-S-2.0 (see the header of `params.
 1. **Firmware.** In the Arduino IDE:
    - install the **Arduino Mbed OS Nano Boards** board package;
    - install the **SparkFun AS7343** library from the Library Manager;
-   - open `firmware/spectro_session/spectro_session.ino` and upload it to the Nano 33 BLE Sense Rev2.
+   - open `software/firmware/spectro_session/spectro_session.ino` and upload it to the Nano 33 BLE Sense Rev2.
 
    Close the Serial Monitor afterwards: the Python program needs the port.
 2. **Python.** With Python 3:
@@ -89,6 +90,7 @@ The hardware files are licensed under CERN-OHL-S-2.0 (see the header of `params.
 ## Measuring a juice
 
 ```bash
+cd software
 python spectro_session.py /dev/cu.usbmodemXXXX      # macOS; on Windows use e.g. COM3
 ```
 
@@ -173,8 +175,8 @@ wrong call was flagged *uncertain*.
 ## Retraining with your own data
 
 1. Measure a dilution series with menu **2) Concentration series**.
-2. Copy that session's `.csv` files into a new folder in `calibration_data/`.
-3. In the first code cell of `juice_classification.ipynb`, add the folder to `JUICES` (and to
+2. Copy that session's `.csv` files into a new folder in `software/calibration_data/`.
+3. In the first code cell of `software/juice_classification.ipynb`, add the folder to `JUICES` (and to
    `COLOURS` and `TRAIN_MAX` if it is a new juice).
 4. Run the notebook from top to bottom. It writes a new `juice_model.json` next to
    `spectro_session.py`.
