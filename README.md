@@ -16,10 +16,48 @@ second AS7343 that measures 90° scatter.
 | `session_log.py`, `led_hysteresis.py`, `led_thermal.py` | Helpers for logging and for the LED test menus |
 | `juice_classification.ipynb` | Builds and validates the model from the calibration data; re-run it to retrain |
 | `calibration_data/` | The calibration scans the model is trained on, one folder per batch |
+| `hardware/` | 3D-printed enclosure and optical block: OpenSCAD sources, ready-to-print STLs and an assembly drawing |
 
 ## Hardware
 
-Wiring, as in the header of the sketch:
+![Assembly, Rev E.2](hardware/assembly_revE2.png)
+
+### Printed parts
+
+Ready-to-print files are in `hardware/stl/`. The OpenSCAD sources are in `hardware/`, and all
+shared dimensions are in `params.scad`.
+
+| Part | STL | Qty | Notes |
+|---|---|---|---|
+| Optical block | `block.stl` | 1 | upright as modelled; holds the cuvette, both LEDs and both sensors |
+| Cap | `cap.stl` | 1 | upside down (hood top on the bed); lifts straight off and blocks room light |
+| Base plate | `base.stl` | 1 | flat; the block sits on its pad, and a half-size breadboard drops into its tray |
+| Sensor cover | `sensor_cover.stl` | 2 | flat; its pegs locate each AS7343 board on its 3 mm aperture |
+| LED clamp plate | `led_clamp.stl` | 1 | flat; holds both LEDs in their bores |
+| Nut-trap test | `nut_trap_test.stl` | 1 | print first, to check the M3 nuts fit their traps |
+| Sensor alignment gauge | `sensor_alignment_gauge.stl` | 1 | optional; checks the sensor window is centred on the aperture |
+
+Print settings: PLA, matte black for the block, cap, covers and LED clamp (so stray light
+is absorbed); 0.2 mm layers, 0.4 mm nozzle, no supports, brim recommended.
+
+Bought parts:
+- 10 × M3 hex nuts and 10 × M3×10 cap-head screws: 4 hold the block to the base, 4 hold the
+  sensor covers, 2 hold the LED clamp. Each nut is slid into a trap in the block, then pulled
+  into its seat with a screw.
+- White LED (Nichia NSPW570DS) and near-UV LED (VCC VAOL-5GUV0T4).
+- Two Pimoroni AS7343 boards, an Arduino Nano 33 BLE Sense Rev2 and a 30-row half-size
+  breadboard.
+- Cuvettes with a 10 mm path length.
+
+`assembly.scad` is a preview of the whole assembly only; don't print it. It shows the block
+turned 90° from how it is used. In the current build (drawing above) the LEDs face the back,
+the transmission sensor faces the front and the scatter sensor faces the breadboard. The four
+base screws are symmetric, so the block fits the base either way round. The block still has a
+slot for a diffuser that is no longer used: leave it empty.
+
+### Wiring
+
+As in the header of the sketch:
 
 | Part | Connection |
 |---|---|
@@ -32,6 +70,8 @@ Both sensors have the same I²C address (0x39), so each one needs its own bus. I
 sensor is missing, everything still works and the scatter values are left empty.
 
 The cuvette path length is 1 cm.
+
+The hardware files are licensed under CERN-OHL-S-2.0 (see the header of `params.scad`).
 
 ## Setup
 
