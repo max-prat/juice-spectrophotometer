@@ -76,6 +76,7 @@ Summary of the connections:
 | Part | Connection |
 |---|---|
 | AS7343 (transmission) | 3.3V, GND, SDA → A1, SCL → A0 |
+| AS7343 (scattering) | 3.3V, GND, SDA → A4, SCL → A5 |
 | White LED | D3 → 10 Ω → LED → GND (current limited mainly by the pin itself, ≈ 2–2.5 mA) |
 | UV LED | 5V (VUSB) → 100 Ω → UV LED → BC547B collector; emitter → GND; D2 → 1 kΩ → base |
 
