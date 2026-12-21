@@ -35,7 +35,6 @@ shared dimensions are in `params.scad`.
 | Base plate | `base.stl` | 1 | flat; the block sits on its pad, and a half-size breadboard drops into its tray |
 | Sensor cover | `sensor_cover.stl` | 2 | flat; one locates the AS7343 board on its 3 mm aperture with its pegs, the other closes the unused side port so no room light gets in |
 | LED clamp plate | `led_clamp.stl` | 1 | flat; holds both LEDs in their bores |
-| Nut-trap test | `nut_trap_test.stl` | 1 | print first, to check the M3 nuts fit their traps |
 | Sensor alignment gauge | `sensor_alignment_gauge.stl` | 1 | optional; checks the sensor window is centred on the aperture |
 
 Print settings: PLA, matte black for the block, cap, covers and LED clamp (so stray light
